@@ -9,6 +9,8 @@ import {
   type TgResult,
 } from "@/lib/telegram";
 import { getUpload, ownUploadId, uploadBaseUrl, uploadToken } from "@/lib/upload";
+import { managedMode, managedConfig, resolveChat, secureEquals, type ChatMap } from "@/lib/bridge-config";
+import { fileKey, redis } from "@/lib/redis";
 
 export const maxDuration = 60;
 
@@ -41,6 +43,8 @@ function buildMediaInputSchema(uploadUrl: string) {
 }
 
 const commonSendFields = {
+  chat_id: z.string().optional().describe("Destination chat ID from list_chats."),
+  message_thread_id: z.number().int().positive().optional().describe("Telegram forum topic ID, if applicable."),
   reply_to_message_id: z.number().int().optional(),
   disable_notification: z.boolean().optional(),
 };
@@ -137,7 +141,8 @@ function uploadInstructions(uploadUrl: string): string {
   );
 }
 
-async function buildHandler(token: string, chat: string, req: Request) {
+async function buildHandler(token: string, chat: string, req: Request, chats?: ChatMap) {
+  const target = (requested?: string) => resolveChat(chats, chat, requested);
   const uploadUrl = uploadUrlFor(req);
   const mediaInputSchema = buildMediaInputSchema(uploadUrl);
   return createMcpHandler(
@@ -153,7 +158,31 @@ async function buildHandler(token: string, chat: string, req: Request) {
         async () => toResult(await callApi(token, "getMe", {}))
       );
 
-      server.registerTool(
+      if (chats) server.registerTool(
+        "list_chats",
+        { ...READ_ONLY, title: "List Allowed Chats", description: "List allowed Telegram destination IDs. Use chat_id in send tools.", inputSchema: {} },
+        async () => ({ content: [{ type: "text" as const, text: JSON.stringify(Object.keys(chats).map(chat_id => ({ chat_id }))) }] })
+      );
+      if (chats) {
+        server.registerTool(
+          "get_webhook_info",
+          { ...READ_ONLY, title: "Telegram Webhook Status", description: "Inspect Telegram webhook status.", inputSchema: {} },
+          async () => toResult(await callApi(token, "getWebhookInfo", {}))
+        );
+        server.registerTool(
+          "register_webhook",
+          { ...WRITE, title: "Register Telegram Webhook", description: "Enable push to this deployment, replacing any existing webhook for this bot. Only call after explicit owner approval.", inputSchema: { confirm: z.literal(true) } },
+          async () => {
+            const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
+            const origin = process.env.RENDER_EXTERNAL_URL || process.env.PUBLIC_URL;
+            if (!secret || !origin || !/^[A-Za-z0-9_-]{32,256}$/.test(secret)) return { content: [{ type: "text" as const, text: "Configure webhook secret and public HTTPS URL first." }], isError: true };
+            const url = new URL("/api/telegram/webhook", origin);
+            if (url.protocol !== "https:" || url.username || url.password) throw new Error("Invalid public URL");
+            return toResult(await callApi(token, "setWebhook", { url: url.href, secret_token: secret, allowed_updates: ["message"], max_connections: 1 }));
+          }
+        );
+      }
+      if (!chats) server.registerTool(
         "get_updates",
         {
           ...READ_ONLY,
@@ -189,12 +218,13 @@ async function buildHandler(token: string, chat: string, req: Request) {
           ...READ_ONLY,
           title: "Get File",
           description:
-            "Download a file previously seen via get_updates (by file_id) and return its content. " +
+            "Download a file received from an incoming Telegram message (by file_id) and return its content. " +
             "Text-like files are returned as readable text, images are returned as viewable images, " +
             "everything else is returned as base64. Telegram limits bot downloads to 20 MB.",
           inputSchema: { file_id: z.string() },
         },
         async ({ file_id }) => {
+          if (chats && !(await redis("GET", fileKey(file_id)))) return { content: [{ type: "text" as const, text: "File is not from an allowed incoming message or its reference expired." }], isError: true };
           const file = await downloadFile(token, file_id);
           if (!file.ok) return toResult(file);
 
@@ -233,13 +263,14 @@ async function buildHandler(token: string, chat: string, req: Request) {
             ...commonSendFields,
           },
         },
-        async ({ text, parse_mode, reply_to_message_id, disable_notification }) =>
+        async ({ chat_id, message_thread_id, text, parse_mode, reply_to_message_id, disable_notification }) =>
           toResult(
             await callApi(
               token,
               "sendMessage",
               clean({
-                chat_id: chat,
+                chat_id: target(chat_id),
+                message_thread_id,
                 text,
                 parse_mode: pm(parse_mode),
                 reply_to_message_id,
@@ -278,7 +309,8 @@ async function buildHandler(token: string, chat: string, req: Request) {
           async (args: any) => {
             const media = args.media as MediaInput;
             const fields = clean({
-              chat_id: chat,
+              chat_id: target(args.chat_id),
+              message_thread_id: args.message_thread_id,
               caption: args.caption,
               parse_mode: withCaption ? pm(args.parse_mode) : undefined,
               reply_to_message_id: args.reply_to_message_id,
@@ -371,13 +403,14 @@ async function buildHandler(token: string, chat: string, req: Request) {
             ...commonSendFields,
           },
         },
-        async ({ items, parse_mode, reply_to_message_id, disable_notification }) =>
+        async ({ chat_id, message_thread_id, items, parse_mode, reply_to_message_id, disable_notification }) =>
           toResult(
             await callApi(
               token,
               "sendMediaGroup",
               clean({
-                chat_id: chat,
+                chat_id: target(chat_id),
+                message_thread_id,
                 // Telegram's InputMedia expects the file/url under a "media" field, not "url" -
                 // translate here so the tool's own schema can keep the clearer "url" name.
                 media: items.map((i) =>
@@ -427,6 +460,7 @@ async function buildHandler(token: string, chat: string, req: Request) {
           },
         },
         async ({
+          chat_id, message_thread_id,
           latitude,
           longitude,
           live_period,
@@ -441,7 +475,8 @@ async function buildHandler(token: string, chat: string, req: Request) {
               token,
               "sendLocation",
               clean({
-                chat_id: chat,
+                chat_id: target(chat_id),
+                message_thread_id,
                 latitude,
                 longitude,
                 live_period,
@@ -469,13 +504,14 @@ async function buildHandler(token: string, chat: string, req: Request) {
             ...commonSendFields,
           },
         },
-        async ({ latitude, longitude, title, address, reply_to_message_id, disable_notification }) =>
+        async ({ chat_id, message_thread_id, latitude, longitude, title, address, reply_to_message_id, disable_notification }) =>
           toResult(
             await callApi(
               token,
               "sendVenue",
               clean({
-                chat_id: chat,
+                chat_id: target(chat_id),
+                message_thread_id,
                 latitude,
                 longitude,
                 title,
@@ -500,13 +536,14 @@ async function buildHandler(token: string, chat: string, req: Request) {
             ...commonSendFields,
           },
         },
-        async ({ phone_number, first_name, last_name, reply_to_message_id, disable_notification }) =>
+        async ({ chat_id, message_thread_id, phone_number, first_name, last_name, reply_to_message_id, disable_notification }) =>
           toResult(
             await callApi(
               token,
               "sendContact",
               clean({
-                chat_id: chat,
+                chat_id: target(chat_id),
+                message_thread_id,
                 phone_number,
                 first_name,
                 last_name,
@@ -532,6 +569,7 @@ async function buildHandler(token: string, chat: string, req: Request) {
           },
         },
         async ({
+          chat_id, message_thread_id,
           question,
           options,
           is_anonymous,
@@ -544,7 +582,8 @@ async function buildHandler(token: string, chat: string, req: Request) {
               token,
               "sendPoll",
               clean({
-                chat_id: chat,
+                chat_id: target(chat_id),
+                message_thread_id,
                 question,
                 options,
                 is_anonymous,
@@ -567,12 +606,12 @@ async function buildHandler(token: string, chat: string, req: Request) {
             ...commonSendFields,
           },
         },
-        async ({ emoji, reply_to_message_id, disable_notification }) =>
+        async ({ chat_id, message_thread_id, emoji, reply_to_message_id, disable_notification }) =>
           toResult(
             await callApi(
               token,
               "sendDice",
-              clean({ chat_id: chat, emoji, reply_to_message_id, disable_notification })
+              clean({ chat_id: target(chat_id), message_thread_id, emoji, reply_to_message_id, disable_notification })
             )
           )
       );
@@ -584,6 +623,8 @@ async function buildHandler(token: string, chat: string, req: Request) {
           title: "Send Chat Action",
           description: "Show a transient status like 'typing' or 'uploading photo' in the chat.",
           inputSchema: {
+            chat_id: z.string().optional(),
+            message_thread_id: z.number().int().positive().optional(),
             action: z.enum([
               "typing",
               "upload_photo",
@@ -599,7 +640,7 @@ async function buildHandler(token: string, chat: string, req: Request) {
             ]),
           },
         },
-        async ({ action }) => toResult(await callApi(token, "sendChatAction", { chat_id: chat, action }))
+        async ({ chat_id, message_thread_id, action }) => toResult(await callApi(token, "sendChatAction", clean({ chat_id: target(chat_id), message_thread_id, action })))
       );
 
       server.registerTool(
@@ -609,17 +650,18 @@ async function buildHandler(token: string, chat: string, req: Request) {
           title: "Edit Message Text",
           description: "Edit the text of a previously sent message. Max 4096 characters.",
           inputSchema: {
+            chat_id: z.string().optional(),
             message_id: z.number().int(),
             text: z.string(),
             parse_mode: parseModeSchema,
           },
         },
-        async ({ message_id, text, parse_mode }) =>
+        async ({ chat_id, message_id, text, parse_mode }) =>
           toResult(
             await callApi(
               token,
               "editMessageText",
-              clean({ chat_id: chat, message_id, text, parse_mode: pm(parse_mode) })
+              clean({ chat_id: target(chat_id), message_id, text, parse_mode: pm(parse_mode) })
             )
           )
       );
@@ -631,17 +673,18 @@ async function buildHandler(token: string, chat: string, req: Request) {
           title: "Edit Message Caption",
           description: "Edit the caption of a previously sent media message. Max 1024 characters.",
           inputSchema: {
+            chat_id: z.string().optional(),
             message_id: z.number().int(),
             caption: z.string(),
             parse_mode: parseModeSchema,
           },
         },
-        async ({ message_id, caption, parse_mode }) =>
+        async ({ chat_id, message_id, caption, parse_mode }) =>
           toResult(
             await callApi(
               token,
               "editMessageCaption",
-              clean({ chat_id: chat, message_id, caption, parse_mode: pm(parse_mode) })
+              clean({ chat_id: target(chat_id), message_id, caption, parse_mode: pm(parse_mode) })
             )
           )
       );
@@ -652,9 +695,9 @@ async function buildHandler(token: string, chat: string, req: Request) {
           ...DESTRUCTIVE,
           title: "Delete Message",
           description: "Delete a message from the configured chat.",
-          inputSchema: { message_id: z.number().int() },
+          inputSchema: { chat_id: z.string().optional(), message_id: z.number().int() },
         },
-        async ({ message_id }) => toResult(await callApi(token, "deleteMessage", { chat_id: chat, message_id }))
+        async ({ chat_id, message_id }) => toResult(await callApi(token, "deleteMessage", { chat_id: target(chat_id), message_id }))
       );
 
       server.registerTool(
@@ -664,13 +707,14 @@ async function buildHandler(token: string, chat: string, req: Request) {
           title: "Pin Message",
           description: "Pin a message in the configured chat.",
           inputSchema: {
+            chat_id: z.string().optional(),
             message_id: z.number().int(),
             disable_notification: z.boolean().optional(),
           },
         },
-        async ({ message_id, disable_notification }) =>
+        async ({ chat_id, message_id, disable_notification }) =>
           toResult(
-            await callApi(token, "pinChatMessage", clean({ chat_id: chat, message_id, disable_notification }))
+            await callApi(token, "pinChatMessage", clean({ chat_id: target(chat_id), message_id, disable_notification }))
           )
       );
 
@@ -680,10 +724,10 @@ async function buildHandler(token: string, chat: string, req: Request) {
           ...WRITE,
           title: "Unpin Message",
           description: "Unpin a specific message (or the most recent pinned message if no id is given).",
-          inputSchema: { message_id: z.number().int().optional() },
+          inputSchema: { chat_id: z.string().optional(), message_id: z.number().int().optional() },
         },
-        async ({ message_id }) =>
-          toResult(await callApi(token, "unpinChatMessage", clean({ chat_id: chat, message_id })))
+        async ({ chat_id, message_id }) =>
+          toResult(await callApi(token, "unpinChatMessage", clean({ chat_id: target(chat_id), message_id })))
       );
 
       server.registerTool(
@@ -692,9 +736,9 @@ async function buildHandler(token: string, chat: string, req: Request) {
           ...WRITE,
           title: "Unpin All Messages",
           description: "Unpin every pinned message in the configured chat.",
-          inputSchema: {},
+          inputSchema: { chat_id: z.string().optional() },
         },
-        async () => toResult(await callApi(token, "unpinAllChatMessages", { chat_id: chat }))
+        async ({ chat_id }) => toResult(await callApi(token, "unpinAllChatMessages", { chat_id: target(chat_id) }))
       );
 
       server.registerTool(
@@ -704,17 +748,19 @@ async function buildHandler(token: string, chat: string, req: Request) {
           title: "Forward Message",
           description: "Forward a message from another chat into the configured chat.",
           inputSchema: {
+            chat_id: z.string().optional(),
+            message_thread_id: z.number().int().positive().optional(),
             from_chat_id: z.string(),
             message_id: z.number().int(),
             disable_notification: z.boolean().optional(),
           },
         },
-        async ({ from_chat_id, message_id, disable_notification }) =>
+        async ({ chat_id, message_thread_id, from_chat_id, message_id, disable_notification }) =>
           toResult(
             await callApi(
               token,
               "forwardMessage",
-              clean({ chat_id: chat, from_chat_id, message_id, disable_notification })
+              clean({ chat_id: target(chat_id), message_thread_id, from_chat_id: chats ? target(from_chat_id) : from_chat_id, message_id, disable_notification })
             )
           )
       );
@@ -726,17 +772,19 @@ async function buildHandler(token: string, chat: string, req: Request) {
           title: "Copy Message",
           description: "Copy a message from another chat into the configured chat (no forward-from link shown).",
           inputSchema: {
+            chat_id: z.string().optional(),
+            message_thread_id: z.number().int().positive().optional(),
             from_chat_id: z.string(),
             message_id: z.number().int(),
             disable_notification: z.boolean().optional(),
           },
         },
-        async ({ from_chat_id, message_id, disable_notification }) =>
+        async ({ chat_id, message_thread_id, from_chat_id, message_id, disable_notification }) =>
           toResult(
             await callApi(
               token,
               "copyMessage",
-              clean({ chat_id: chat, from_chat_id, message_id, disable_notification })
+              clean({ chat_id: target(chat_id), message_thread_id, from_chat_id: chats ? target(from_chat_id) : from_chat_id, message_id, disable_notification })
             )
           )
       );
@@ -744,13 +792,23 @@ async function buildHandler(token: string, chat: string, req: Request) {
     {
       serverInfo: { name: "SimpleTgChatMcp", version: "1.0.0" },
       capabilities: { tools: {} },
-      instructions: uploadInstructions(uploadUrl),
+      instructions: (chats ? "Telegram push mode: use list_chats then pass an allowed chat_id to sending tools. For a reply, use the exact chat_id, reply_to_message_id and message_thread_id when present in the incoming event. No polling.\n" : "") + uploadInstructions(uploadUrl),
     },
     { basePath: "/api", maxDuration: 60 }
   );
 }
 
 async function handle(req: Request) {
+  if (managedMode()) {
+    let config;
+    try { config = managedConfig(); }
+    catch { return Response.json({ error: "Managed MCP is not configured" }, { status: 503 }); }
+    if (!secureEquals(req.headers.get("authorization"), `Bearer ${config.key}`)) {
+      return Response.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const handler = await buildHandler(config.token, "", req, config.chats);
+    return handler(req);
+  }
   const url = new URL(req.url);
   const token = url.searchParams.get("token") ?? req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   const chat = url.searchParams.get("chat");

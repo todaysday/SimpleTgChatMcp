@@ -4,6 +4,7 @@
 // entries expire after a short TTL and are evicted lazily.
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { managedMode } from "./bridge-config";
 
 const TTL_MS = 5 * 60_000;
 const MAX_STORE_BYTES = 200 * 1024 * 1024;
@@ -62,7 +63,7 @@ export function uploadToken(): string | null {
 
 export function verifyUploadToken(provided: string | null): boolean {
   const expected = uploadToken();
-  if (!expected) return true; // open mode
+  if (!expected) return !managedMode(); // legacy open mode only
   if (!provided) return false;
   const a = Buffer.from(provided);
   const b = Buffer.from(expected);

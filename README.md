@@ -1,3 +1,9 @@
+# Meta Muse integration (todaysday fork)
+
+**Event-driven two-way Telegram bridge with a free Render deployment.** [Setup guide](MUSE-SETUP.md) — includes webhook registration, several allowed chats, encrypted refresh tokens, and no polling or conversation history. The original MCP mode is documented below.
+
+---
+
 # SimpleTgChatMcp
 
 [![CI](https://github.com/dotneteeer/SimpleTgChatMcp/actions/workflows/ci.yml/badge.svg)](https://github.com/dotneteeer/SimpleTgChatMcp/actions/workflows/ci.yml)

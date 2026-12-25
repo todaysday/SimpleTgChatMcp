@@ -6,3 +6,6 @@ node_modules/
 *.log
 
 .vercel
+
+*.tsbuildinfo
+__pycache__/
