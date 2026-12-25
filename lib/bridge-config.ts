@@ -24,6 +24,11 @@ export function parseChatMap(raw: string): ChatMap {
     typeof session !== "string" || !sessionPattern.test(session))) {
     throw new Error("Invalid TELEGRAM_CHAT_MAP");
   }
+  // Telegram user/private-chat IDs are positive; group/channel IDs are negative.
+  // A single private owner is allowed independently of the number of groups.
+  if (entries.filter(([id]) => !id.startsWith("-")).length > 1) {
+    throw new Error("TELEGRAM_CHAT_MAP may contain at most one private user ID");
+  }
   return Object.fromEntries(entries);
 }
 

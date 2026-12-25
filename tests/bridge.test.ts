@@ -52,3 +52,22 @@ test("incoming media only stores file references in the event", () => {
   assert.deepEqual(event.files, ["large"]);
   assert.match(event.text, /"file_id":"large"/);
 });
+
+
+test("one private owner and multiple groups; extra private destinations fail closed", () => {
+  const map = parseChatMap('{"123":"owner","-100123":"group-a","-100456":"group-b"}');
+  assert.equal(resolveChat(map, "", "123"), "123");
+  assert.equal(resolveChat(map, "", "-100456"), "-100456");
+  assert.throws(() => resolveChat(map, "", "456"));
+  assert.throws(() => parseChatMap('{"123":"owner","456":"other","-100123":"group"}'), /at most one private user/);
+  assert.deepEqual(parseChatMap('{"-100123":"group-a","-100456":"group-b"}'), {"-100123":"group-a","-100456":"group-b"});
+});
+test("group-authorized members cannot DM the bot, even using the owner chat ID", () => {
+  const message = (chatId: number, senderId: number, type: string) => ({
+    update_id: 10, message: { message_id: 2, chat: { id: chatId, type }, from: { id: senderId }, text: "hi" }
+  });
+  assert.equal(incomingUpdate(message(123, 123, "private"), chats, senders)?.senderId, "123");
+  assert.equal(incomingUpdate(message(456, 456, "private"), chats, senders), null);
+  assert.equal(incomingUpdate(message(123, 456, "private"), chats, senders), null);
+  assert.equal(incomingUpdate(message(-100123, 456, "supergroup"), chats, senders)?.senderId, "456");
+});

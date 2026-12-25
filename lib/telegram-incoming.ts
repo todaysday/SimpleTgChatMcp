@@ -15,6 +15,10 @@ export function incomingUpdate(value: unknown, chats: ChatMap, senders: Set<stri
   const chatId = id(chat.id), senderId = id(from.id);
   if (!chatId || !senderId || !Object.hasOwn(chats, chatId) || !senders.has(senderId) ||
       typeof m.message_id !== "number" || !Number.isSafeInteger(m.message_id)) return null;
+  // In a bot DM the sender must be the sole configured private-chat owner.
+  // Group-authorized users do not inherit permission to contact it privately.
+  if (!chatId.startsWith("-") && chatId !== senderId) return null;
+  if (chat.type === "private" && chatId.startsWith("-")) return null;
   const text = typeof m.text === "string" ? m.text : typeof m.caption === "string" ? m.caption : "";
   const media: Obj = {};
   for (const type of mediaTypes) {

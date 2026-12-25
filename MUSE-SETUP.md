@@ -14,6 +14,13 @@ mode to Disable in BotFather if you want ordinary group messages delivered;
 ask the group participants before enabling this. Only explicitly allowed users'
 messages are forwarded. Anonymous/channel posts, edits and other bots are ignored.
 
+Private conversations are restricted to at most one user. Put that user’s
+positive Telegram ID in `TELEGRAM_CHAT_MAP` and `TELEGRAM_ALLOWED_USER_IDS`.
+The map refuses a second positive ID; negative group IDs remain unrestricted
+in number. Group-authorized users cannot DM the bot unless they are the
+single configured private owner. This applies to both inbound messages and
+outgoing MCP destinations.
+
 Before registering a webhook, obtain the bot's pending updates once using the
 official Bot API's getUpdates call (not a running polling loop). Keep the token
 in your local environment and do not put it in a public URL or chat. Record
