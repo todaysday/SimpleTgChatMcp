@@ -39,10 +39,26 @@ Use different UUIDs if you want independent conversations.
 
 Get a Gadget SDK token at https://gadgets.muse.ai/ (Account → SDK tokens).
 The token is for personal, non-commercial use; read the SDK terms.
-There are two independent enrollment paths. Both issue a dedicated Gadget
+There are three independent enrollment paths. Both issue a dedicated Gadget
 credential, not a general-purpose account token.
 
-### Experimental: no Bluetooth
+### Experimental: browser setup on your own Render service
+
+After deployment, set `MUSE_WEB_ENROLL_ENABLED=1`, configure `MUSE_SDK_TOKEN`
+and a working Upstash database, and open `/setup`. Select the web enrollment
+form, enter your `MUSE_SETUP_KEY`, and sign in with the OTP sent by Meta.
+No local install or Bluetooth is required. The web enrollment is experimental,
+uses the same private OTP-only Meta endpoints as the local tool, and must not
+be enabled on a service administered by someone you do not trust. Account
+credentials and OTPs are held in memory only for the enrollment session; only
+the device credential is encrypted and saved in Redis. Turn the flag off
+when done. The official method remains the fallback if Meta denies the flow.
+
+If using an automated administration client, an optional temporary `MUSE_ENROLL_KEY`
+with an expiry in Unix milliseconds (`MUSE_ENROLL_KEY_EXPIRES_AT`) can authorize
+the enrollment-only endpoint instead of the full setup key. Never set it in source control.
+
+### Experimental: local enrollment without Bluetooth
 
 On any trusted computer with Node >=22.12, clone this repository and run:
 
@@ -168,3 +184,4 @@ Node >=22.12, Python 3.9+, and the pinned official Gadget SDK are required.
 Run `npm ci && npm test && npm run build`. Python transport tests use mocks:
 `python -m unittest discover -s tests -p 'test_*.py'`.
 Docker builds use the same pinned SDK dependency as CI.
+
