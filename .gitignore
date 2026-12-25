@@ -9,3 +9,6 @@ node_modules/
 
 *.tsbuildinfo
 __pycache__/
+
+# Locally enrolled device credentials
+muse-pairing-*.json

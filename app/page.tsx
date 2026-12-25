@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 
-const REPO_URL = "https://github.com/dotneteeer/SimpleTgChatMcp";
+const REPO_URL = "https://github.com/todaysday/SimpleTgChatMcp";
 
 type Annotation = "read" | "write" | "destructive";
 
@@ -88,7 +88,8 @@ export default function Home() {
           <h1>SimpleTgChat MCP</h1>
           <p>Let Claude send messages, photos, polls and more to one Telegram chat - no install, no server to run.</p>
           <div className="hero-actions">
-            <a href="#builder" className="btn btn-primary">
+            <a href="/setup" className="btn btn-primary">Connect Muse</a>
+            <a href="#builder" className="btn btn-ghost">
               Build your URL
             </a>
             <a href={REPO_URL} target="_blank" rel="noreferrer" className="btn btn-ghost">

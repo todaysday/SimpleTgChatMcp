@@ -16,8 +16,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --experimental-strip-types --test tests/*.test.ts",
-    "webhook:setup": "node scripts/set-webhook.mjs"
+    "test": "node --experimental-strip-types --test tests/*.test.ts tests/*.test.mjs",
+    "webhook:setup": "node scripts/set-webhook.mjs",
+    "muse:pair": "node scripts/pair-muse.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.26.0",

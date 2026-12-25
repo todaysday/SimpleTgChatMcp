@@ -16,7 +16,7 @@ function encryptionKey() {
 }
 function validatePairing(value: unknown): Pairing {
   const p = value as Pairing;
-  if (!p || !/^[a-z]+-[a-f0-9]{6}$/i.test(p.node_id) || typeof p.refresh_token !== "string" || !p.refresh_token) throw new Error("Invalid Gadget pairing");
+  if (!p || !/^[a-z]+-[a-f0-9]{6}$/i.test(p.node_id) || typeof p.refresh_token !== "string" || !p.refresh_token || p.refresh_token.length > 16_384) throw new Error("Invalid Gadget pairing");
   return { node_id: p.node_id, refresh_token: p.refresh_token, access_token: p.access_token, saved_at: p.saved_at };
 }
 function seal(p: Pairing): string {
@@ -78,6 +78,25 @@ async function rotate(p: Pairing): Promise<Pairing | null> {
   const next = { ...p, ...result.tokens, saved_at: Date.now() };
   await save(next);
   return next;
+}
+
+/** Import a dedicated, freshly enrolled Gadget; never accept account credentials. */
+export async function installPairing(value: unknown, replace: boolean): Promise<"paired" | "exists" | "busy" | "rejected"> {
+  // Ignore any caller-provided access token and timestamp; verify using refresh.
+  const input = validatePairing(value);
+  const p = { node_id: input.node_id, refresh_token: input.refresh_token };
+  const owner = randomBytes(16).toString("hex");
+  if (!(await redis("SET", lockKey, owner, "NX", "EX", 600))) return "busy";
+  try {
+    // Validate config before contacting Meta, since refresh rotates credentials.
+    encryptionKey();
+    const old = await redis<string | null>("GET", pairingKey);
+    if ((old || process.env.MUSE_PAIRING_JSON) && !replace) return "exists";
+    const updated = await rotate(p);
+    return updated ? "paired" : "rejected";
+  } finally {
+    await unlock(lockKey, owner).catch(() => {});
+  }
 }
 
 /** Serializes calls/rotations across workers. No polling, no transcript. */

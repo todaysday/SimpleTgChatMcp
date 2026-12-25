@@ -18,8 +18,8 @@ services:
         sync: false
       - key: MUSE_SDK_TOKEN
         sync: false
-      - key: MUSE_PAIRING_JSON
-        sync: false
+      - key: MUSE_SETUP_KEY
+        generateValue: true
       - key: CREDENTIAL_ENCRYPTION_KEY
         sync: false
       - key: UPSTASH_REDIS_REST_URL
