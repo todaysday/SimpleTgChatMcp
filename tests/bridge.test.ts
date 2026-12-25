@@ -27,15 +27,19 @@ test("chat routing requires explicit allowed destination", () => {
   assert.throws(() => allowedSenderIds(""));
 });
 const update = { update_id: 1, message: { message_id: 5, chat: { id: -100123 }, from: { id: 123 }, text: "hello", message_thread_id: 7, reply_to_message: { message_id: 4 } } };
-test("allowed Telegram push retains chat, topic, sender and reply route", () => {
+test("group message includes only three IDs and plain text", () => {
   const event = incomingUpdate(update, chats, senders);
   assert(event);
   assert.equal(event.chatId, "-100123");
   assert.equal(event.sessionId, "session-b");
   assert.equal(event.threadId, 7);
-  assert.match(event.text, /"text":"hello"/);
-  assert.match(event.text, /"message_id":5/);
-  assert.match(event.text, /"reply_to_message_id":4/);
+  assert.equal(event.text, '"chat_id":"-100123","message_id":5,"sender_id":"123"\nhello');
+});
+test("private message preserves quotes and line breaks", () => {
+  const text = 'Привет, "Muse"\nВторая строка';
+  const message = { chat: { id: 123, type: "private" }, from: { id: 123 }, message_id: 7, text };
+  const event = incomingUpdate({update_id: 3, message}, chats, senders);
+  assert.equal(event?.text, '"chat_id":"123","message_id":7,"sender_id":"123"\n' + text);
 });
 test("blocks forged/unallowed sender, chat, bots, anonymous posts, and edits", () => {
   const withFields = (fields: object) => ({ ...update, message: { ...update.message, ...fields } });
@@ -50,7 +54,7 @@ test("incoming media only stores file references in the event", () => {
   const event = incomingUpdate({ update_id: 2, message: { ...update.message, text: undefined, photo: [{file_id:"small"},{file_id:"large"}], caption: "picture" } }, chats, senders);
   assert(event);
   assert.deepEqual(event.files, ["large"]);
-  assert.match(event.text, /"file_id":"large"/);
+  assert.equal(event.text, '"chat_id":"-100123","message_id":5,"sender_id":"123"\npicture');
 });
 
 

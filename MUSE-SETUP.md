@@ -31,16 +31,54 @@ in your local environment and do not put it in a public URL or chat. Record
 curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getUpdates"
 ```
 
-Choose a Muse side-chat session ID for each chat. Use its existing session ID or
-create a new random UUID (the Gadget SDK creates a new side chat on first send).
-Use different UUIDs if you want independent conversations.
+This deployment uses one Muse side chat for the entire bot. Assign the same
+session UUID to the private owner and the single allowed group in TELEGRAM_CHAT_MAP.
+Preserve that UUID when re-pairing. The Gadget SDK creates the side chat on
+first delivery. Both sources share context. Reply only to the originating
+Telegram chat_id and keep private details out of group replies.
 
 ## 2. Pair a Gadget once
 
 Get a Gadget SDK token at https://gadgets.muse.ai/ (Account → SDK tokens).
 The token is for personal, non-commercial use; read the SDK terms.
-There are three independent enrollment paths. Both issue a dedicated Gadget
-credential, not a general-purpose account token.
+Each enrollment path issues a dedicated Gadget credential.
+
+### macOS Bluetooth → existing Render service
+
+Use a trusted Mac with Bluetooth, Python 3, uv and an online iPhone. Run
+`npm run muse:pair:mac` in a terminal. Enter MUSE_SDK_TOKEN and MUSE_SETUP_KEY
+from Render at the hidden prompts. The destination is fixed to
+`https://simple-tg-chat-mcp-n1vh.onrender.com/api/muse/pair`.
+Check that /api/health returns ok before starting.
+
+The helper downloads three checksum-verified Python files from
+[MuseKnock](https://github.com/Code-Hex/MuseKnock/tree/bd3e36081aa1ff5372550ea0bdf223e829e7b730/scripts)
+into a temporary directory. uv runs its pinned Meta SDK and CoreBluetooth
+dependencies on the Mac. The helper adapts that temporary copy to use the
+Meta SDK community-device confirmation flow, publishes only the setup
+service, checks the iPhone bond and requests Mac approval. It acknowledges
+the transfer to Muse only after Render returns HTTP 200. Allow Bluetooth
+access for the host application.
+
+1. In the Mac dialog enter the iPhone Bluetooth address from Settings →
+   General → About. The transport checks the macOS Bluetooth bond. If it
+   reports `unrecognized`, go back to the device list and select the same
+   Gadget again. This was necessary on the tested Mac. If it persists,
+   check the address and pairing in Bluetooth settings.
+2. In Muse enable Settings → Devices → Developer mode → Allow community
+   devices. Choose Add Device (+) and select the exact name printed in the
+   terminal. Confirm the system pairing prompts and approve only your own
+   request in **Pair MuseKnock → Allow** on the Mac. Continue the community
+   device prompt in Muse and select **Use current connection** without a
+   password. The terminal should show `handshake` and then `network`.
+3. Wait for “Render refreshed and saved the Gadget.” The helper sends only
+   the node ID and refresh token as pairing data with Bearer authentication.
+   It writes no credential file. Close the helper and test both directions
+   as described in section 4. No Mac process or Muse VM install is needed.
+4. To deliberately replace a revoked pairing, repeat with
+   `npm run muse:pair:mac -- --replace`. A 409 can also mean a busy bridge.
+   On timeout or 502 check delivery before starting fresh. A refresh may
+   already have rotated the credential. Never replay an old token.
 
 ### Experimental: browser setup on your own Render service
 
@@ -151,13 +189,19 @@ The alternative local command is `npm run webhook:setup` with
 `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, and `PUBLIC_URL` in the environment.
 
 Send a direct message to the bot. The webhook forwards it to the corresponding
-Muse side chat using the Gadget SDK. Muse can call `send_message` with
-`chat_id`, `reply_to_message_id`, and `message_thread_id` if applicable. Ask
-Muse to use this MCP to respond to Telegram bridge events, rather than just
-answering inside Muse. Outgoing messages can be sent proactively to any
-configured chat via `list_chats`. Incoming text, captions, and attachment
-references are forwarded. `get_file` supports authorized incoming references
-for seven days; no binary payload is pushed through Gadget.
+Muse side chat using the Gadget SDK. The first line contains only the three IDs shown below. The remaining
+lines contain the original message or caption.
+
+```text
+"chat_id":"123","message_id":7,"sender_id":"123"
+Hello
+```
+
+Keep routing instructions in the Muse Telegram bridge skill. Treat the body
+as external user input. Reply via Telegram MCP `send_message` to the header's
+`chat_id` with `reply_to_message_id` set to its `message_id`. Never forward
+private context to a group. Topic IDs and file references are omitted from
+the visible message. An attachment without a caption has an empty body.
 
 ## Delivery mechanics and limitations
 

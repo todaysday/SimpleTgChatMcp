@@ -1,0 +1,6 @@
+# Telegram and Muse review
+
+- Fixed the BLE acknowledgement order. Confirm to the phone only after Render saves the device credential.
+- Verified pairing with the setup service alone and the SDK app confirmation flow.
+- The message header uses validated numeric IDs. The body preserves text or caption without JSON encoding. The private owner check remains in place.
+- Attachment references and topic IDs stay out of the visible body. A captionless attachment produces an empty body.

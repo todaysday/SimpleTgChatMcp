@@ -18,6 +18,7 @@
     "start": "next start",
     "test": "node --experimental-strip-types --test tests/*.test.ts tests/*.test.mjs",
     "webhook:setup": "node scripts/set-webhook.mjs",
+    "muse:pair:mac": "python3 scripts/pair-mac.py",
     "muse:pair": "node scripts/pair-muse.mjs"
   },
   "dependencies": {
